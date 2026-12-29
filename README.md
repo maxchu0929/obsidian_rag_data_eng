@@ -1,0 +1,5 @@
+# preliminary idea
+- my obsidian vault is my personal knowledge management (PKM) system. it houses my school notes, planners, habit tracking, notes about people/events/conversations in my life, and anything and everything else in my mind.
+- a RAG model could collate my notes extremely efficiently. it would excel at filtering information through vague prompts which cannot be filtered via simple metadata. sample question: "tell me all the times I traveled somewhere to see a friend."
+- to train a model, I need a database. I will use snowflake to store my obsidian vault and utilize dbt to transform the data into some useful metadata marts as well as other things that I'll come up with that will for sure definitely 100% be useful. I just have to brainstorm a bit more.
+- this is primarily a resume project.
