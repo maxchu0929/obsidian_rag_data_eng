@@ -74,3 +74,64 @@ This schedule keeps you to 1–2 real atomic commits per day, gets your Track A 
 Once Jan 11 hits, **Phase 2 (AI Engineering #1)** snaps directly onto `mart_rag_documents`: you add a FastAPI + Pydantic hybrid retrieval service (vector + BM25 + graph metadata filtering) and a 50-question golden evaluation harness over `sample_vault/`.
 
 Do you want to start right now by locking down the exact repo directory structure and the schema for `generate_sample_vault.py` so you can push today's first commits?
+
+# synthetic vault structure
+## 1. Synthetic Vault Folder Structure (~96 Markdown Notes)
+
+Keep the exact top-level taxonomy from your vault, including `templates/` and `Images/` so the Python ingester can prove it filters out templates and non-Markdown assets.
+```
+sample_vault/
+├── Images/
+│   └── diagram_placeholder.png       # Non-MD file (must be ignored by ingestion)
+├── templates/
+│   └── daily_template.md             # Template file (must be excluded by ingestion config)
+├── Journaling/
+│   ├── daily/                        # 30 notes: YYYY-MM-DD.md (narrative + ## Habits checkboxes)
+│   └── weekly/                       # 4 notes: YYYY-WXX.md (rollups linking to daily/event notes)
+├── Notes/                            # 15 evergreen notes (ML, systems, reflections) with ## sections
+├── People network/
+│   ├── People/                       # 10 person entity notes (e.g., Ava Castro.md)
+│   ├── Places/                       # 6 place entity notes (e.g., San Francisco.md)
+│   ├── Events/                       # 8 event/trip notes linking People + Places
+│   └── Conversations/                # 7 conversation notes linking People + Notes
+├── School notes/                     # 10 course notes (e.g., cs 6601 midterm.md)
+└── Tasks/
+    ├── Personal/                     # 2 task notes with - [x] / - [ ] items
+    ├── School/                       # 2 task notes
+    └── Work/                         # 2 task notes
+```
+
+## 2. YAML Frontmatter Schemas by Folder
+
+Every generated note includes a YAML frontmatter block. Keys with empty values (e.g., `important:`, `tags:`, `birthday:`) should be intentionally generated on a subset of notes to match Obsidian's default blank-property behavior.
+
+| Folder | Required YAML Keys | Optional / Folder-Specific Keys | Notes for Copilot Generator |
+| :--- | :--- | :--- | :--- |
+| **`Journaling/` & `Notes/`** | `title`, `date`, `tags` | `important` (bool/null), `modified` (ISO-8601 w/ tz) | Use nested tags like `reflections/motivation` and flat tags like `machine-learning`. |
+| **`People network/People/`** | `title`, `date`, `tags` | `alias`, `birthday`, `date met`, `residence`, `modified` | `residence` may be a plain string (`San Francisco`) or wikilink (`"[[San Francisco]]"`). |
+| **`People network/Places/`** | `title`, `date`, `tags` | `place_type` (`city`/`park`/`cafe`), `region`, `modified` | Referenced by `Events/` and `Journaling/daily/` notes. |
+| **`People network/Events/`** | `title`, `date`, `tags` | `event_type` (`trip`/`dinner`/`meetup`), `location`, `modified` | Must include 3–4 travel-to-visit-friend events linking `[[Person]]` and `[[Place]]`. |
+| **`People network/Conversations/`** | `title`, `date`, `tags` | `participants` (list of `[[Person]]`), `modified` | Narrative body with `## Key Takeaways` and `## Follow-ups`. |
+| **`School notes/`** | `title`, `date`, `tags` | `course`, `week`, `topics`, `quarter`, `modified` | Mix `week: "8"` (string) and `week: 8` (int) to test staging type-casting. |
+| **`Tasks/*/`** | `title`, `date`, `tags` | `area` (`Personal`/`School`/`Work`), `status`, `modified` | Body consists of Markdown checkboxes `- [x]` and `- [ ]`. |
+
+---
+
+## 3. Body Conventions & Deliberate Data Messiness
+
+To make your dbt staging layer and CI test suite demonstrate real data engineering rigor (instead of running on sterile toy data), instruct Copilot to bake these exact patterns into `generate_sample_vault.py`:
+
+* **Heading-based structure for RAG chunking:** Multi-paragraph notes (`Notes/`, `School notes/`, `Events/`, `Journaling/daily/`) must use `##` H2 subheadings (2–4 sections per note) so `int_note_chunks` can split deterministically on heading boundaries while preserving parent note metadata.
+* **Daily habit & task syntax:** Every `Journaling/daily/YYYY-MM-DD.md` note includes a `## Habits` section with 4 recurring checkboxes (`- [x] Exercise`, `- [ ] Read 20m`, `- [x] Meditate`, `- [x] Deep Work`) generated with realistic streaks and occasional missed days.
+* **Missing `modified` timestamps (~40% of notes):** Omit `modified` on ~40% of older notes to replicate your real plugin rollout; `stg_notes` will coalesce to file `mtime` / `date` and set an `is_modified_inferred` boolean.
+* **Wikilink edge cases:** Include standard links (`[[Ava Castro]]`), aliased links (`[[Ava Castro|Ava]]`), heading links (`[[San Francisco#Food]]`), and **5 intentional dangling/broken links** (`[[Unwritten Book Notes]]`) so your dbt singular test flags them as `severity: warn`.
+* **Tag inconsistencies:** Mix frontmatter list tags and inline `#hashtags` in the body, with intentional casing/whitespace drift (`Machine-Learning` vs. `machine-learning`) for `stg_tags` to normalize.
+* **Graph & chunk boundary cases:** Include **3 orphan notes** (zero inbound or outbound links) for `mart_knowledge_graph` detection, plus **2 stub notes** with empty bodies to verify that `mart_rag_documents` filters out empty chunks and passes its `char_count > 20` data contract.
+
+---
+
+## 4. How the Synthetic Vault Maps to Your 3 Marts
+
+* **`mart_rag_documents`:** Heading-level chunks across all content folders, pre-joined with `folder_category`, normalized `tags` array, resolved `linked_people` (targets in `People network/People/`), resolved `linked_places` (targets in `People network/Places/`), and `backlink_count`.
+* **`mart_knowledge_graph`:** One row per note/entity with `entity_type` (`person`, `place`, `event`, `conversation`, `school`, `journal`, `note`, `task`), `in_degree`, `out_degree`, `broken_outbound_count`, and `is_orphan`.
+* **`mart_habit_analytics`:** Daily grain extracted from `Journaling/daily/` `## Habits` checkboxes (plus a summary rollup for `Tasks/`), computing daily completion rate, 7-day rolling average, and habit streaks via SQL window functions.
